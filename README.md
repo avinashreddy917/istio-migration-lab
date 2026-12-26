@@ -1,4 +1,4 @@
-# Zero-Downtime NGINX to Istio Migration Lab
+# NGINX to Istio Migration Lab
 
 A local Kubernetes lab that moves a running app from NGINX ingress to Istio, and measures whether any requests fail along the way.
 
@@ -6,11 +6,11 @@ The community Ingress NGINX project was [retired in March 2026](https://www.kube
 
 ## Why NGINX and Istio
 
-**NGINX (old path — port 8080)** is where most teams start: a simple ingress controller that routes all traffic to one backend. It has no traffic splitting, no fine-grained control, and no observability built in.
+**NGINX (old path, port 8080)** is where many teams start. It handles incoming traffic well and supports basic canary releases through annotations, but it only controls traffic at the edge of the cluster.
 
-**Istio (new path — port 8081)** is the target: a service mesh that lets you shift traffic by percentage between versions without touching the app. Canary deployments, A/B testing, circuit breaking, mTLS, and retries all happen at the mesh layer via a single YAML change.
+**Istio (new path, port 8081)** is a service mesh. It handles incoming traffic too, and adds weighted routing, mutual TLS and access rules between services, without changing the app.
 
-Running both side by side means zero downtime — NGINX keeps serving while Istio is proven, then NGINX is decommissioned.
+Running both side by side lowers the risk: NGINX keeps serving while Istio is tested, and either path can take traffic at any time.
 
 ## How it works
 
@@ -73,7 +73,9 @@ NGINX sits outside the mesh and sends plain text, so strict mTLS can only be swi
 
 ### Step 1 — Baseline: both paths serve blue
 
-NGINX and Istio both send 100% of traffic to `demo-blue`. Behavior is identical; Istio is in shadow mode.
+NGINX and Istio both send 100% of traffic to `demo-blue`. Both return the same responses, so Istio can be checked before anyone depends on it.
+
+The repo is saved at the final stage (100% green). To start from here, set the weights in `k8s/03-istio-routing.yaml` to 100 for blue and 0 for green.
 
 ```
 NGINX  :8080 → 100% blue
@@ -110,11 +112,11 @@ NGINX is untouched. Only the Istio VirtualService changes.
 kubectl apply -f k8s/03-istio-routing.yaml
 ```
 
-NGINX can now be decommissioned.
+Once clients use the Istio address, NGINX can be removed.
 
 ## Test results
 
-All tests run with `scripts/traffic.py` at 20 req/s. Zero failures across all stages.
+All tests used `scripts/traffic.py` with a target of 20 requests per second, on a laptop.
 
 ### Stage 1 — Baseline (100% blue on both paths)
 
@@ -137,14 +139,30 @@ All tests run with `scripts/traffic.py` at 20 req/s. Zero failures across all st
 | NGINX :8080 | 286 | 0 (0.00%) | blue: 286 | 6 ms | 8 ms |
 | Istio :8081 | 286 | 0 (0.00%) | green: 286 | 7 ms | 9 ms |
 
-**Result: 0 failed requests across all three stages of the migration.**
+**Result: 0 failed requests at each of the three stages.**
+
+### After lock-down (`./lab.sh secure`)
+
+| Request | Response | Meaning |
+|---------|----------|---------|
+| Istio GET | 200 | Allowed |
+| Istio POST | 403 | Blocked by the access rule |
+| NGINX GET | 502 | Plain text refused by strict mTLS |
+
+### What this does not show yet
+
+- Traffic was measured at each stage, not while the weights were changing
+- Clients were not moved from the NGINX address to the Istio address
+- Results come from one small local cluster, not production load
 
 ## Progress
 
 - [x] App running behind NGINX
 - [x] Istio installed beside NGINX with matching routes
 - [x] Gradual traffic shift: 20% canary → 100% cutover
-- [x] Measured results with zero failures
+- [x] Measured results at each stage
+- [x] Strict mTLS and access rules after cutover
+- [ ] Test with traffic running during each switch
 - [ ] Prometheus and Grafana dashboards with success-rate targets
 - [ ] Failure test with automatic rollback
 - [ ] GitHub Actions pipeline
