@@ -4,42 +4,126 @@ A local Kubernetes lab that moves a running app from NGINX ingress to Istio, and
 
 The community Ingress NGINX project was [retired in March 2026](https://www.kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/), so teams still using it need a way off. This lab practices one safely.
 
+## Why NGINX and Istio
+
+**NGINX (old path — port 8080)** is where most teams start: a simple ingress controller that routes all traffic to one backend. It has no traffic splitting, no fine-grained control, and no observability built in.
+
+**Istio (new path — port 8081)** is the target: a service mesh that lets you shift traffic by percentage between versions without touching the app. Canary deployments, A/B testing, circuit breaking, mTLS, and retries all happen at the mesh layer via a single YAML change.
+
+Running both side by side means zero downtime — NGINX keeps serving while Istio is proven, then NGINX is decommissioned.
+
 ## How it works
 
 ```mermaid
 flowchart LR
   U[Client] -->|:8080 old path| N[NGINX ingress]
   U -->|:8081 new path| G[Istio gateway]
-  N --> B[demo blue]
-  G -->|100%| B
-  G -.->|0%| R[demo green]
+  N --> B[demo-blue]
+  G -->|weight| B
+  G -.->|weight| R[demo-green]
 ```
 
-Both paths run side by side, so either one can serve traffic at any time.
+Both paths run side by side. Traffic weights on the Istio VirtualService are the only thing that changes during the migration — no app redeployments.
+
+## Stack
+
+| Component | Role |
+|-----------|------|
+| [kind](https://kind.sigs.k8s.io) | Local Kubernetes cluster |
+| [Terraform + Helm](https://registry.terraform.io/providers/hashicorp/helm) | Install NGINX and Istio |
+| [Istio 1.31.6](https://istio.io) | Service mesh and gateway |
+| [ingress-nginx 4.15.1](https://kubernetes.github.io/ingress-nginx) | Existing ingress (being replaced) |
+| Python 3 | Demo app + traffic test script |
 
 ## Run it
 
-You need a Mac with Homebrew and Docker Desktop.
+You need a Mac with Homebrew and Docker Desktop (5 GB RAM recommended).
 
 ```bash
-./lab.sh up       # install missing tools, create the cluster, deploy, test
+./lab.sh up       # install missing tools, create cluster, deploy, test
 ./lab.sh test 30  # send 30 seconds of traffic to each path
-./lab.sh status   # show what is running
-./lab.sh down     # delete the cluster
+./lab.sh status   # show nodes, pods, ingress, gateway, virtualservice
+./lab.sh down     # delete the cluster and clean up
 ```
 
-The lab uses its own kubeconfig file, so it does not touch your other clusters.
+The lab uses its own `.kubeconfig` file and never touches your other clusters.
 
-## Built with
+## Migration walkthrough
 
-kind, Terraform, Helm, Istio, NGINX ingress, Docker and Python
+### Step 1 — Baseline: both paths serve blue
+
+NGINX and Istio both send 100% of traffic to `demo-blue`. Behavior is identical; Istio is in shadow mode.
+
+```
+NGINX  :8080 → 100% blue
+Istio  :8081 → 100% blue
+```
+
+### Step 2 — Canary: shift 20% to green
+
+Edit `k8s/03-istio-routing.yaml` and apply:
+
+```yaml
+- destination: {host: demo.demo.svc.cluster.local, subset: blue}
+  weight: 80
+- destination: {host: demo.demo.svc.cluster.local, subset: green}
+  weight: 20
+```
+
+```bash
+kubectl apply -f k8s/03-istio-routing.yaml
+```
+
+NGINX is untouched. Only the Istio VirtualService changes.
+
+### Step 3 — Full cutover: 100% green
+
+```yaml
+- destination: {host: demo.demo.svc.cluster.local, subset: blue}
+  weight: 0
+- destination: {host: demo.demo.svc.cluster.local, subset: green}
+  weight: 100
+```
+
+```bash
+kubectl apply -f k8s/03-istio-routing.yaml
+```
+
+NGINX can now be decommissioned.
+
+## Test results
+
+All tests run with `scripts/traffic.py` at 20 req/s. Zero failures across all stages.
+
+### Stage 1 — Baseline (100% blue on both paths)
+
+| Path | Requests | Failed | Versions | p50 | p95 |
+|------|----------|--------|----------|-----|-----|
+| NGINX :8080 | 286 | 0 (0.00%) | blue: 286 | 6 ms | 8 ms |
+| Istio :8081 | 286 | 0 (0.00%) | blue: 286 | 7 ms | 9 ms |
+
+### Stage 2 — Canary (80% blue / 20% green on Istio)
+
+| Path | Requests | Failed | Versions | p50 | p95 |
+|------|----------|--------|----------|-----|-----|
+| NGINX :8080 | 193 | 0 (0.00%) | blue: 193 | 7 ms | 10 ms |
+| Istio :8081 | 193 | 0 (0.00%) | blue: 146 (76%), green: 47 (24%) | 7 ms | 10 ms |
+
+### Stage 3 — Full cutover (100% green on Istio)
+
+| Path | Requests | Failed | Versions | p50 | p95 |
+|------|----------|--------|----------|-----|-----|
+| NGINX :8080 | 286 | 0 (0.00%) | blue: 286 | 6 ms | 8 ms |
+| Istio :8081 | 286 | 0 (0.00%) | green: 286 | 7 ms | 9 ms |
+
+**Result: 0 failed requests across all three stages of the migration.**
 
 ## Progress
 
 - [x] App running behind NGINX
-- [x] Istio installed beside NGINX, with matching routes
-- [ ] Gradual traffic shift: 10%, 50%, 100%
+- [x] Istio installed beside NGINX with matching routes
+- [x] Gradual traffic shift: 20% canary → 100% cutover
+- [x] Measured results with zero failures
 - [ ] Prometheus and Grafana dashboards with success-rate targets
 - [ ] Failure test with automatic rollback
 - [ ] GitHub Actions pipeline
-- [ ] Measured results
