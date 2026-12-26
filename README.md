@@ -42,11 +42,32 @@ You need a Mac with Homebrew and Docker Desktop (5 GB RAM recommended).
 ```bash
 ./lab.sh up       # install missing tools, create cluster, deploy, test
 ./lab.sh test 30  # send 30 seconds of traffic to each path
+./lab.sh secure   # after cutover: strict mTLS, Istio gateway only
 ./lab.sh status   # show nodes, pods, ingress, gateway, virtualservice
 ./lab.sh down     # delete the cluster and clean up
 ```
 
 The lab uses its own `.kubeconfig` file and never touches your other clusters.
+
+## Security
+
+| Control | Where |
+|---------|-------|
+| App runs as non-root, read-only, with no Linux capabilities | `k8s/01-app.yaml` |
+| Own service account, with no Kubernetes API token in the app | `k8s/01-app.yaml` |
+| Only NGINX and the Istio gateway can reach the app | `k8s/04-network-policy.yaml` |
+| Gateway-to-app traffic encrypted with mutual TLS | `k8s/03-istio-routing.yaml` |
+| After cutover: plain-text traffic refused, gateway only, GET only | `security/` |
+| Ports open on this computer only, not the network | `kind-config.yaml` |
+
+NGINX sits outside the mesh and sends plain text, so strict mTLS can only be switched on after traffic has moved to Istio:
+
+```bash
+./lab.sh secure    # lock down the app; the NGINX path stops working on purpose
+./lab.sh unsecure  # undo it
+```
+
+**Limits:** this is a local lab. The two entry points use HTTP, not HTTPS, and Ingress NGINX no longer gets security fixes, so do not expose it to the internet.
 
 ## Migration walkthrough
 

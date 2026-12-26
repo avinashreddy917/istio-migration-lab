@@ -1,0 +1,27 @@
+# Apply after cutover with: ./lab.sh secure
+# NGINX is outside the mesh and sends plain text, so this closes the old path.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: require-mtls
+  namespace: demo
+spec:
+  mtls: {mode: STRICT}
+---
+# Only the Istio gateway may call the app, and only to read.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: gateway-read-only
+  namespace: demo
+spec:
+  selector:
+    matchLabels: {app: demo}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: [cluster.local/ns/istio-ingress/sa/istio-ingress]
+      to:
+        - operation:
+            methods: [GET]

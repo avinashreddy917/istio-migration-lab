@@ -18,6 +18,8 @@ metadata:
   namespace: demo
 spec:
   host: demo.demo.svc.cluster.local
+  trafficPolicy:
+    tls: {mode: ISTIO_MUTUAL} # always encrypt gateway-to-app traffic
   subsets:
     - name: blue
       labels: {version: blue}

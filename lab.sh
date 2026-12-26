@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Usage: ./lab.sh up | test | status | down
+# Usage: ./lab.sh up | test | secure | unsecure | status | down
 set -euo pipefail
 cd "$(dirname "$0")"
 
-CLUSTER=istio-lab
+CLUSTER="istio-lab"
 # A separate kubeconfig, so this lab never touches your other clusters.
 export KUBECONFIG="$PWD/.kubeconfig"
 # Install only what the lab needs. Do not clean up or remove other Homebrew packages.
@@ -41,7 +41,7 @@ start_docker() {
 }
 
 create_cluster() {
-  if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
+  if kind get clusters 2>/dev/null | grep -x "$CLUSTER" >/dev/null; then
     say "Cluster already exists"
     kind export kubeconfig --name "$CLUSTER" --kubeconfig "$KUBECONFIG"
     return
@@ -58,7 +58,7 @@ create_cluster() {
 deploy() {
   say "Building the demo app"
   # Newer Docker adds build records that "kind load" can trip on. Older Docker has no such flag.
-  if docker build --help 2>&1 | grep -q -- '--provenance'; then
+  if docker build --help 2>&1 | grep -- "--provenance" >/dev/null; then
     docker build --provenance=false -t demo-app:local app
   else
     docker build -t demo-app:local app
@@ -91,12 +91,40 @@ run_test() {
   python3 scripts/traffic.py http://localhost:8081/ --seconds "$seconds"
 }
 
+http_code() { curl -s -o /dev/null -m 5 -w '%{http_code}' "$@" || true; }
+
+# Lock the app down once traffic has moved to Istio. This closes the NGINX path on purpose.
+secure() {
+  say "Requiring mTLS and allowing only the Istio gateway"
+  kubectl apply -f security/
+  local nginx istio post
+  for _ in $(seq 1 20); do
+    nginx=$(http_code http://localhost:8080/)
+    istio=$(http_code http://localhost:8081/)
+    post=$(http_code -X POST http://localhost:8081/)
+    [ "$nginx" != 200 ] && [ "$istio" = 200 ] && [ "$post" = 403 ] && break
+    sleep 2
+  done
+  echo "Istio GET:   $istio (want 200)"
+  echo "Istio POST:  $post (want 403)"
+  echo "NGINX GET:   $nginx (want anything but 200)"
+  if [ "$nginx" = 200 ] || [ "$istio" != 200 ] || [ "$post" != 403 ]; then
+    die "Security checks failed. Run ./lab.sh unsecure to go back."
+  fi
+  say "Locked down. Run ./lab.sh unsecure to reopen the NGINX path."
+}
+
 case "${1:-}" in
   up)
     install_tools; start_docker; create_cluster; deploy; run_test 10
     say "Ready.  NGINX: http://localhost:8080   Istio: http://localhost:8081"
     ;;
   test) run_test "${2:-15}" ;;
+  secure) secure ;;
+  unsecure)
+    kubectl delete -f security/ --ignore-not-found
+    say "NGINX path reopened"
+    ;;
   status)
     kubectl get nodes
     kubectl get pods -A
@@ -106,5 +134,5 @@ case "${1:-}" in
     kind delete cluster --name "$CLUSTER" --kubeconfig "$KUBECONFIG"
     rm -f .kubeconfig terraform/terraform.tfstate terraform/terraform.tfstate.backup
     ;;
-  *) echo "Usage: ./lab.sh up | test [seconds] | status | down"; exit 1 ;;
+  *) echo "Usage: ./lab.sh up | test [seconds] | secure | unsecure | status | down"; exit 1 ;;
 esac

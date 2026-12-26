@@ -5,6 +5,14 @@ metadata:
   labels:
     istio-injection: enabled
 ---
+# The app gets its own identity, not the shared default one.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: demo
+  namespace: demo
+automountServiceAccountToken: false
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -20,6 +28,8 @@ spec:
     metadata:
       labels: {app: demo, version: blue}
     spec:
+      serviceAccountName: demo
+      automountServiceAccountToken: false # the app never calls the Kubernetes API
       containers:
         - name: demo
           image: demo-app:local
@@ -45,6 +55,9 @@ spec:
             allowPrivilegeEscalation: false
             runAsNonRoot: true
             runAsUser: 10001
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -61,6 +74,8 @@ spec:
     metadata:
       labels: {app: demo, version: green}
     spec:
+      serviceAccountName: demo
+      automountServiceAccountToken: false # the app never calls the Kubernetes API
       containers:
         - name: demo
           image: demo-app:local
@@ -86,6 +101,9 @@ spec:
             allowPrivilegeEscalation: false
             runAsNonRoot: true
             runAsUser: 10001
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
 # Used by Istio, which picks blue or green itself.
 ---
 apiVersion: v1
