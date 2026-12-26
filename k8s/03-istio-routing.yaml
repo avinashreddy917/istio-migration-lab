@@ -35,6 +35,6 @@ spec:
   http:
     - route:
         - destination: {host: demo.demo.svc.cluster.local, subset: blue}
-          weight: 100
+          weight: 80
         - destination: {host: demo.demo.svc.cluster.local, subset: green}
-          weight: 0
+          weight: 20
