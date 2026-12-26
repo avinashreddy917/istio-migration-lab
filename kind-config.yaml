@@ -1,0 +1,13 @@
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: istio-lab
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.35.0
+    extraPortMappings:
+      - containerPort: 30080 # NGINX (the old path)
+        hostPort: 8080
+        listenAddress: "127.0.0.1"
+      - containerPort: 30081 # Istio (the new path)
+        hostPort: 8081
+        listenAddress: "127.0.0.1"

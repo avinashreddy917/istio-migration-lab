@@ -1,0 +1,110 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: demo
+  labels:
+    istio-injection: enabled
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-blue
+  namespace: demo
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: demo, version: blue}
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  template:
+    metadata:
+      labels: {app: demo, version: blue}
+    spec:
+      containers:
+        - name: demo
+          image: demo-app:local
+          imagePullPolicy: Never
+          env:
+            - {name: APP_VERSION, value: blue}
+            - {name: ERROR_RATE, value: "0"}
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 3
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          lifecycle:
+            preStop:
+              exec: {command: ["sleep", "5"]} # let load balancers catch up first
+          resources:
+            requests: {cpu: 25m, memory: 48Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 10001
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-green
+  namespace: demo
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: demo, version: green}
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  template:
+    metadata:
+      labels: {app: demo, version: green}
+    spec:
+      containers:
+        - name: demo
+          image: demo-app:local
+          imagePullPolicy: Never
+          env:
+            - {name: APP_VERSION, value: green}
+            - {name: ERROR_RATE, value: "0"}
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 3
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          lifecycle:
+            preStop:
+              exec: {command: ["sleep", "5"]} # let load balancers catch up first
+          resources:
+            requests: {cpu: 25m, memory: 48Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 10001
+# Used by Istio, which picks blue or green itself.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo
+  namespace: demo
+spec:
+  selector: {app: demo}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+# Used by NGINX, which only knows the old version.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-blue
+  namespace: demo
+spec:
+  selector: {app: demo, version: blue}
+  ports:
+    - {name: http, port: 80, targetPort: http}
